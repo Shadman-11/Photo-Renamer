@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Photo Renamer</title>
+<meta name="claude:search" content="A tool that renames photos to match a photography competition’s file name format. You add photos, set a pattern, type titles and download copies with new names, with the image data left unchanged. Batch file renamer.">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#e9ecea;--panel:#fff;--ink:#17211f;--mute:#56625f;--line:#c5ccc9;--accent:#b8321f;--on:#fff;box-sizing:border-box;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#121817;--panel:#1c2422;--ink:#e8efec;--mute:#9daaa6;--line:#35413e;--accent:#ff705a;--on:#1c0b08}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#121817;--panel:#1c2422;--ink:#e8efec;--mute:#9daaa6;--line:#35413e;--accent:#ff705a;--on:#1c0b08}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Bricolage Grotesque",system-ui,sans-serif}
+main{max-width:760px;margin:auto;padding:28px 16px}
+h1{font-size:2.4rem;font-weight:800;line-height:1.05;margin:0 0 6px}
+p{margin:0 0 16px;color:var(--mute)}
+label{display:block;font-weight:600;font-size:.9rem}
+input{width:100%;font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:9px 10px}
+button{font:inherit;font-weight:600;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:8px 12px;cursor:pointer}
+button.main{background:var(--accent);border-color:var(--accent);color:var(--on)}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 16px}
+.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:18px}
+#drop{display:block;text-align:center;border:2px dashed var(--mute);border-radius:6px;padding:28px 12px;cursor:pointer;margin-bottom:14px}
+#drop.over,#drop:focus-within{border-color:var(--accent)}
+#drop input{position:absolute;opacity:0;width:1px;height:1px}
+li{display:flex;gap:12px;background:var(--panel);padding:10px;border-radius:4px;margin-bottom:8px}
+ul{list-style:none;padding:0}
+li img{width:84px;height:84px;object-fit:contain;background:#000;flex:none}
+li>div{flex:1;min-width:0}
+.new{font-weight:800;overflow-wrap:anywhere;margin:6px 0}
+small{color:var(--mute);overflow-wrap:anywhere}
+#msg{font-weight:600;color:var(--accent)}
+</style>
+</head>
+<body>
+<main>
+<h1>Photo Renamer</h1>
+<p>Change only the file name. Your photo is never edited, compressed or uploaded.</p>
+
+<label for="pattern">Name format</label>
+<input id="pattern" value="{name}_{roll}_{title}_{no}">
+<div class="row" id="tokens"></div>
+<div class="row">
+<button id="save">Save this format</button>
+<span class="row" id="saved" style="margin:0"></span>
+</div>
+
+<div class="fields">
+<label>Your name<input id="name" placeholder="Your name"></label>
+<label>Roll / ID<input id="roll" placeholder="1234567"></label>
+<label>Department<input id="dept" placeholder="CSE"></label>
+<label>Institution<input id="inst" placeholder="University"></label>
+<label>Category<input id="category" placeholder="Nature"></label>
+</div>
+
+<label id="drop">Choose photos or drop them here<input id="file" type="file" multiple accept="image/*,.heic,.tif,.tiff,.psd"></label>
+<ul id="list"></ul>
+<div class="row">
+<button class="main" id="zip" disabled>Download all as ZIP</button>
+<button id="clear" disabled>Remove all</button>
+</div>
+<div id="msg" role="status"></div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+const $=id=>document.getElementById(id), keys=['name','roll','dept','inst','category'];
+let photos=[];
+const store={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const info=store.get('info')||{};
+keys.forEach(k=>{$(k).value=info[k]||'';$(k).oninput=()=>{info[k]=$(k).value;store.set('info',info);update()}});
+$('pattern').value=store.get('pattern')||$('pattern').value;
+$('pattern').oninput=()=>{store.set('pattern',$('pattern').value);update()};
+function btn(text,fn){const b=document.createElement('button');b.textContent=text;b.onclick=fn;return b}
+[...keys,'title','no','original'].forEach(t=>$('tokens').append(btn('{'+t+'}',()=>{const p=$('pattern');p.setRangeText('{'+t+'}',p.selectionStart,p.selectionEnd,'end');p.focus();p.oninput()})));
+let formats=store.get('formats')||[];
+function drawSaved(){
+  $('saved').replaceChildren(...formats.flatMap((f,i)=>[btn(f,()=>{$('pattern').value=f;$('pattern').oninput()}),btn('×',()=>{formats.splice(i,1);store.set('formats',formats);drawSaved()})]));
+}
+$('save').onclick=()=>{const f=$('pattern').value;if(f&&!formats.includes(f)){formats.push(f);store.set('formats',formats);drawSaved()}};
+function names(){
+  const used=new Set();
+  return photos.map((p,i)=>{
+    const dot=p.file.name.lastIndexOf('.'), ext=dot>0?p.file.name.slice(dot):'', original=dot>0?p.file.name.slice(0,dot):p.file.name;
+    const vals={...info,title:p.title,no:String(i+1).padStart(2,'0'),original};
+    let base=$('pattern').value.replace(/\{(\w+)\}/g,(m,k)=>k in vals||keys.includes(k)||k==='title'?(vals[k]||''):m);
+    base=base.replace(/[\\/:*?"<>|\x00-\x1f]/g,'').replace(/([_\- ])\1+/g,'$1').replace(/^[_\-. ]+|[_\-. ]+$/g,'')||original;
+    let out=base+ext, n=2;
+    while(used.has(out.toLowerCase()))out=base+'-'+(n++)+ext;
+    used.add(out.toLowerCase());return out;
+  });
+}
+function update(){names().forEach((n,i)=>photos[i].el.textContent=n)}
+function draw(){
+  $('list').replaceChildren(...photos.map((p,i)=>{
+    const li=document.createElement('li'),img=new Image(),d=document.createElement('div'),old=document.createElement('small'),t=document.createElement('input'),row=document.createElement('div');
+    img.src=p.url;img.alt='';old.textContent='Old name: '+p.file.name;
+    p.el=document.createElement('div');p.el.className='new';
+    t.placeholder='Photo title';t.setAttribute('aria-label','Photo title');t.value=p.title;t.oninput=()=>{p.title=t.value;update()};
+    row.className='row';row.style.margin='8px 0 0';
+    row.append(btn('Download',()=>save(names()[i],p.file)),btn('Remove',()=>{URL.revokeObjectURL(p.url);photos.splice(i,1);draw()}));
+    d.append(old,p.el,t,row);li.append(img,d);return li;
+  }));
+  $('zip').disabled=$('clear').disabled=!photos.length;update();
+}
+function add(files){for(const f of files)photos.push({file:f,title:'',url:URL.createObjectURL(f)});draw()}
+$('file').onchange=e=>{add(e.target.files);e.target.value=''};
+const drop=$('drop');
+drop.ondragover=e=>{e.preventDefault();drop.classList.add('over')};
+drop.ondragleave=()=>drop.classList.remove('over');
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');add(e.dataTransfer.files)};
+$('clear').onclick=()=>{photos.forEach(p=>URL.revokeObjectURL(p.url));photos=[];draw()};
+const dl=window.claude&&window.claude.use?window.claude.use('downloads'):undefined;
+async function save(filename,data){
+  $('msg').textContent='';
+  try{
+    if(dl){
+      const d=await dl;
+      if(!d){$('msg').textContent='Downloads are not available in this view.';return}
+      await d.save({filename,data});
+    }else{
+      const a=document.createElement('a');a.href=URL.createObjectURL(data);a.download=filename;document.body.append(a);a.click();a.remove();
+      setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+    }
+  }catch(e){
+    $('msg').textContent=e.code==='declined'?'Download cancelled.':e.code==='rejected_extension'?'This file type cannot be downloaded here.':'Download failed. Please try again.';
+  }
+}
+$('zip').onclick=async()=>{
+  if(!window.JSZip){$('msg').textContent='ZIP tool did not load. Download photos one by one.';return}
+  $('msg').textContent='Making ZIP…';
+  const z=new JSZip(),n=names();
+  photos.forEach((p,i)=>z.file(n[i],p.file));
+  save('renamed-photos.zip',await z.generateAsync({type:'blob',compression:'STORE'}));
+};
+drawSaved();
+</script>
+</body>
+</html>
